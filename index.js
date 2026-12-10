@@ -1,6 +1,6 @@
-const fs = require("fs");
-const path = require("path");
+const http = require("http");
 const crypto = require("crypto");
+const mongoose = require("mongoose");
 const {
   Client,
   GatewayIntentBits,
@@ -9,24 +9,34 @@ const {
   Routes,
 } = require("discord.js");
 
-const TOKEN = "MTU4MDI5MTg3OTUyNDkwMDk5Ng.GTBfkt.sf2HJxc83ePUpm7LMW1V_dYunXaWMr56hPnYyE";
+const TOKEN = process.env.DISCORD_TOKEN;
+const MONGODB_URI = process.env.MONGODB_URI;
+
 const CLIENT_ID = "1580291879524900996";
 const GUILD_ID = "1493971997850603601";
 const LICENSE_CHANNEL_ID = "1580290298905624686";
 const ADMIN_ROLE_ID = "1580290556356206592";
 const OWNER_ROLE_ID = "1580290556356206592";
-const DB_PATH = path.join(__dirname, "licenses.json");
 
-function loadDb() {
-  if (!fs.existsSync(DB_PATH)) {
-    fs.writeFileSync(DB_PATH, JSON.stringify({ licenses: [] }, null, 2));
-  }
-  return JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
-}
+http
+  .createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bot dziala");
+  })
+  .listen(process.env.PORT || 3000, () => {
+    console.log(`Serwer HTTP działa na porcie ${process.env.PORT || 3000}`);
+  });
 
-function saveDb(data) {
-  fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2));
-}
+const licenseSchema = new mongoose.Schema({
+  code: { type: String, required: true, unique: true },
+  nick: { type: String, required: true },
+  produkt: { type: String, required: true },
+  channelMessageId: { type: String, default: null },
+  createdBy: { type: String, required: true },
+  createdAt: { type: Date, default: Date.now },
+});
+
+const License = mongoose.model("License", licenseSchema);
 
 function generateCode16() {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -116,10 +126,9 @@ client.on("interactionCreate", async (interaction) => {
 
     const nick = interaction.options.getString("nick", true).trim();
     const produkt = interaction.options.getString("produkt", true).trim();
-    const db = loadDb();
 
     let code = generateCode16();
-    while (db.licenses.some((item) => item.code === code)) {
+    while (await License.exists({ code })) {
       code = generateCode16();
     }
 
@@ -135,17 +144,13 @@ client.on("interactionCreate", async (interaction) => {
       }
     }
 
-    const record = {
+    await License.create({
       code,
       nick,
       produkt,
       channelMessageId,
       createdBy: interaction.user.tag,
-      createdAt: new Date().toISOString(),
-    };
-
-    db.licenses.push(record);
-    saveDb(db);
+    });
 
     return interaction.reply({
       content: `Wygenerowano licencję dla **${nick}** (**${produkt}**): \`${code}\``,
@@ -155,11 +160,11 @@ client.on("interactionCreate", async (interaction) => {
 
   if (interaction.commandName === "sprawdzlicencje") {
     const nickQuery = interaction.options.getString("nick", true).trim();
-    const db = loadDb();
 
-    const matches = db.licenses.filter(
-      (item) => item.nick.toLowerCase() === nickQuery.toLowerCase()
-    );
+    const escaped = nickQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const matches = await License.find({
+      nick: new RegExp(`^${escaped}$`, "i"),
+    });
 
     if (matches.length === 0) {
       return interaction.reply({
@@ -191,23 +196,19 @@ client.on("interactionCreate", async (interaction) => {
 
     const nickQuery = interaction.options.getString("nick", true).trim();
     const codeQuery = interaction.options.getString("kod", true).trim();
-    const db = loadDb();
 
-    const index = db.licenses.findIndex(
-      (item) =>
-        item.nick.toLowerCase() === nickQuery.toLowerCase() &&
-        item.code === codeQuery
-    );
+    const escaped = nickQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const removed = await License.findOneAndDelete({
+      nick: new RegExp(`^${escaped}$`, "i"),
+      code: codeQuery,
+    });
 
-    if (index === -1) {
+    if (!removed) {
       return interaction.reply({
         content: `Nie znaleziono licencji o kodzie \`${codeQuery}\` przypisanej do **${nickQuery}**.`,
         ephemeral: true,
       });
     }
-
-    const [removed] = db.licenses.splice(index, 1);
-    saveDb(db);
 
     let messageDeleted = false;
     if (LICENSE_CHANNEL_ID && !LICENSE_CHANNEL_ID.startsWith("WKLEJ_")) {
@@ -248,4 +249,20 @@ client.on("interactionCreate", async (interaction) => {
   }
 });
 
-client.login(TOKEN);
+async function start() {
+  if (!TOKEN) {
+    throw new Error("Brak zmiennej środowiskowej DISCORD_TOKEN.");
+  }
+  if (!MONGODB_URI) {
+    throw new Error("Brak zmiennej środowiskowej MONGODB_URI.");
+  }
+
+  await mongoose.connect(MONGODB_URI);
+  console.log("Połączono z MongoDB.");
+  await client.login(TOKEN);
+}
+
+start().catch((err) => {
+  console.error("Błąd uruchomienia bota:", err);
+  process.exit(1);
+});
