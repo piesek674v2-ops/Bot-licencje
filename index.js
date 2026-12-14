@@ -440,4 +440,128 @@ client.on('interactionCreate', async (interaction) => {
     }
 
     if (interaction.commandName === 'generuj') {
-      await interaction.defer
+      await interaction.deferReply({ ephemeral: true });
+
+      const targetUser = interaction.options.getUser('gracz', true);
+      const product = interaction.options.getString('produkt', true).trim();
+
+      let code = generateLicenseCode();
+      while (await License.exists({ code })) {
+        code = generateLicenseCode();
+      }
+
+      await License.create({
+        code,
+        userId: targetUser.id,
+        username: targetUser.username,
+        product,
+      });
+
+      // 1. Kanał prywatny z kodem licencji (LICENSE_CHANNEL_ID)
+      if (LICENSE_CHANNEL_ID) {
+        const licenseChannel = await client.channels
+          .fetch(LICENSE_CHANNEL_ID)
+          .catch(() => null);
+
+        if (licenseChannel && licenseChannel.isTextBased()) {
+          const adminEmbed = new EmbedBuilder()
+            .setColor(0x2b2d31)
+            .setTitle('🔑 Wygenerowano nową licencję')
+            .addFields(
+              { name: 'Gracz', value: `${targetUser} (\`${targetUser.username}\`)`, inline: true },
+              { name: 'Produkt', value: product, inline: true },
+              { name: 'Kod licencji', value: `||\`${code}\`||`, inline: false }
+            )
+            .setTimestamp();
+
+          await licenseChannel.send({ embeds: [adminEmbed] });
+        }
+      }
+
+      // 2. Kanał publiczny dla graczy (BEZ KODU — tylko nick gracza i produkt)
+      if (PURCHASED_CHANNEL_ID) {
+        const purchasedChannel = await client.channels
+          .fetch(PURCHASED_CHANNEL_ID)
+          .catch(() => null);
+
+        if (purchasedChannel && purchasedChannel.isTextBased()) {
+          const publicEmbed = new EmbedBuilder()
+            .setColor(0x57f287)
+            .setTitle('🛒 Nowy zakup!')
+            .addFields(
+              { name: 'Gracz', value: targetUser.username, inline: true },
+              { name: 'Produkt', value: product, inline: true }
+            )
+            .setTimestamp();
+
+          await purchasedChannel.send({ embeds: [publicEmbed] });
+        }
+      }
+
+      await interaction.editReply({
+        content: `Wygenerowano licencję dla **${targetUser.username}** na produkt **${product}**.`,
+      });
+      return;
+    }
+
+    if (interaction.commandName === 'sprawdz') {
+      await interaction.deferReply({ ephemeral: true });
+      const code = interaction.options.getString('kod', true).trim().toUpperCase();
+      const found = await License.findOne({ code });
+
+      if (!found) {
+        await interaction.editReply({ content: `Nie znaleziono licencji o kodzie \`${code}\`.` });
+        return;
+      }
+
+      const infoEmbed = new EmbedBuilder()
+        .setColor(found.active ? 0x3498db : 0xe74c3c)
+        .setTitle('📄 Szczegóły licencji')
+        .addFields(
+          { name: 'Kod', value: `\`${found.code}\``, inline: true },
+          { name: 'Gracz', value: `${found.username} (\`${found.userId}\`)`, inline: true },
+          { name: 'Produkt', value: found.product, inline: true },
+          { name: 'Status', value: found.active ? 'Aktywna' : 'Nieaktywna', inline: true }
+        )
+        .setTimestamp(found.createdAt);
+
+      await interaction.editReply({ embeds: [infoEmbed] });
+      return;
+    }
+
+    if (interaction.commandName === 'usun') {
+      await interaction.deferReply({ ephemeral: true });
+      const code = interaction.options.getString('kod', true).trim().toUpperCase();
+      const deleted = await License.findOneAndDelete({ code });
+
+      if (!deleted) {
+        await interaction.editReply({ content: `Nie znaleziono licencji o kodzie \`${code}\`.` });
+        return;
+      }
+
+      await interaction.editReply({
+        content: `Usunięto licencję \`${deleted.code}\` przypisaną do **${deleted.username}**.`,
+      });
+    }
+  } catch (err) {
+    console.error('Błąd obsługi interakcji:', err);
+    if (interaction.deferred || interaction.replied) {
+      await interaction.editReply({ content: 'Wystąpił błąd podczas wykonywania akcji.' }).catch(() => null);
+    } else {
+      await interaction.reply({ content: 'Wystąpił błąd podczas wykonywania akcji.', ephemeral: true }).catch(() => null);
+    }
+  }
+});
+
+async function start() {
+  try {
+    await mongoose.connect(MONGODB_URI);
+    console.log('Połączono z MongoDB.');
+    await client.login(TOKEN);
+  } catch (err) {
+    console.error('Błąd uruchomienia bota:', err);
+    process.exit(1);
+  }
+}
+
+start();
