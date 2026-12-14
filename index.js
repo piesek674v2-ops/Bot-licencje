@@ -10,6 +10,7 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  ChannelType,
 } = require('discord.js');
 const mongoose = require('mongoose');
 
@@ -257,6 +258,22 @@ const commands = [
         .setRequired(true)
     ),
   new SlashCommandBuilder()
+    .setName('wiadomosc')
+    .setDescription('Wysyła wiadomość jako bot na wybrany kanał')
+    .addChannelOption((option) =>
+      option
+        .setName('kanal')
+        .setDescription('Kanał, na którym bot ma napisać wiadomość')
+        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+        .setRequired(true)
+    )
+    .addStringOption((option) =>
+      option
+        .setName('tresc')
+        .setDescription('Treść wiadomości do wysłania')
+        .setRequired(true)
+    ),
+  new SlashCommandBuilder()
     .setName('giveaway')
     .setDescription('Zarządzanie giveaway')
     .addSubcommand((sub) =>
@@ -412,6 +429,27 @@ client.on('interactionCreate', async (interaction) => {
       await interaction.reply({
         content: 'Nie masz uprawnień do używania tej komendy.',
         ephemeral: true,
+      });
+      return;
+    }
+
+    if (interaction.commandName === 'wiadomosc') {
+      await interaction.deferReply({ ephemeral: true });
+
+      const targetChannel = interaction.options.getChannel('kanal', true);
+      const content = interaction.options.getString('tresc', true);
+
+      if (!targetChannel || !targetChannel.isTextBased()) {
+        await interaction.editReply({
+          content: 'Wybrany kanał musi być kanałem tekstowym.',
+        });
+        return;
+      }
+
+      await targetChannel.send({ content });
+
+      await interaction.editReply({
+        content: `Wysłano wiadomość na kanał ${targetChannel}.`,
       });
       return;
     }
