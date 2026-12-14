@@ -93,6 +93,10 @@ function hasStaffRole(member) {
   );
 }
 
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 // Parsowanie np. "30s", "10m", "2h", "1d" na milisekundy
 function parseDurationToMs(input) {
   const trimmed = String(input).trim().toLowerCase();
@@ -241,11 +245,11 @@ const commands = [
     ),
   new SlashCommandBuilder()
     .setName('sprawdz')
-    .setDescription('Sprawdza status licencji po kodzie')
+    .setDescription('Sprawdza jakie produkty posiada gracz po nicku (bez kodu)')
     .addStringOption((option) =>
       option
-        .setName('kod')
-        .setDescription('Kod licencji (np. VHUB-XXXX-XXXX-XXXX)')
+        .setName('nick')
+        .setDescription('Nick gracza')
         .setRequired(true)
     ),
   new SlashCommandBuilder()
@@ -572,24 +576,28 @@ client.on('interactionCreate', async (interaction) => {
 
     if (interaction.commandName === 'sprawdz') {
       await interaction.deferReply({ ephemeral: true });
-      const code = interaction.options.getString('kod', true).trim().toUpperCase();
-      const found = await License.findOne({ code });
 
-      if (!found) {
-        await interaction.editReply({ content: `Nie znaleziono licencji o kodzie \`${code}\`.` });
+      const nickInput = interaction.options.getString('nick', true).trim();
+      const matches = await License.find({
+        username: { $regex: new RegExp(`^${escapeRegex(nickInput)}$`, 'i') },
+      });
+
+      if (matches.length === 0) {
+        await interaction.editReply({
+          content: `Nie znaleziono żadnych produktów przypisanych do gracza **${nickInput}**.`,
+        });
         return;
       }
 
+      const productsList = matches.map((item) => `• ${item.product}`).join('\n');
+
       const infoEmbed = new EmbedBuilder()
-        .setColor(found.active ? 0x3498db : 0xe74c3c)
-        .setTitle('📄 Szczegóły licencji')
+        .setColor(0x3498db)
+        .setTitle('📦 Produkty gracza')
         .addFields(
-          { name: 'Kod', value: `\`${found.code}\``, inline: true },
-          { name: 'Gracz', value: `${found.username} (\`${found.userId}\`)`, inline: true },
-          { name: 'Produkt', value: found.product, inline: true },
-          { name: 'Status', value: found.active ? 'Aktywna' : 'Nieaktywna', inline: true }
-        )
-        .setTimestamp(found.createdAt);
+          { name: 'Gracz', value: matches[0].username, inline: false },
+          { name: 'Posiadane produkty', value: productsList, inline: false }
+        );
 
       await interaction.editReply({ embeds: [infoEmbed] });
       return;
