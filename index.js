@@ -22,6 +22,7 @@ const LICENSE_CHANNEL_ID = "1580290298905624686";
 const ADMIN_ROLE_ID = "1580290556356206592";
 const OWNER_ROLE_ID = "1580290556356206592";
 const PURCHASED_CHANNEL_ID = "1582047839494738082";
+const WELCOME_CHANNEL_ID = "1494763844365582376";
 
 const PORT = Number(process.env.PORT) || 10000;
 
@@ -110,7 +111,7 @@ function parseDurationToMs(input) {
   };
 
   const ms = value * multipliers[unit];
-  const maxMs = 30 * 24 * 60 * 60 * 1000; // max 30 dni
+  const maxMs = 30 * 24 * 60 * 60 * 1000;
   if (ms > maxMs) return null;
 
   return ms;
@@ -292,7 +293,38 @@ const commands = [
 ].map((cmd) => cmd.toJSON());
 
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds],
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
+  ],
+});
+
+client.on('guildMemberAdd', async (member) => {
+  try {
+    if (!WELCOME_CHANNEL_ID) return;
+    const channel = await member.guild.channels
+      .fetch(WELCOME_CHANNEL_ID)
+      .catch(() => null);
+
+    if (!channel || !channel.isTextBased()) return;
+
+    const serverName = member.guild.name || 'VertixHub';
+    const userNick = member.user.username;
+
+    const welcomeEmbed = new EmbedBuilder()
+      .setColor(0x57f287)
+      .setTitle(`👋 Witaj "${userNick}" na serwerze ${serverName}!`)
+      .setDescription(
+        `Cieszymy się, że do nas dołączyłeś 🚀\n` +
+        `Zanim zaczniesz, zapoznaj się z 📜 regulaminem i trzymaj się zasad.\n` +
+        `⚠️ Pamiętaj: brak znajomości regulaminu nie zwalnia z jego przestrzegania.\n\n` +
+        `Miłego pobytu i dobrej zabawy! 🎯`
+      );
+
+    await channel.send({ embeds: [welcomeEmbed] });
+  } catch (err) {
+    console.error('Błąd wysyłania wiadomości powitalnej:', err);
+  }
 });
 
 client.once('clientReady', async (readyClient) => {
@@ -306,7 +338,6 @@ client.once('clientReady', async (readyClient) => {
 
     console.log(`Zalogowano jako ${readyClient.user.tag} i zarejestrowano komendy.`);
 
-    // Sprawdzaj zakończone giveaway co 10 sekund
     await checkExpiredGiveaways(readyClient);
     setInterval(() => {
       checkExpiredGiveaways(readyClient);
@@ -318,7 +349,6 @@ client.once('clientReady', async (readyClient) => {
 
 client.on('interactionCreate', async (interaction) => {
   try {
-    // Obsługa przycisku dołączania do giveaway
     if (interaction.isButton() && interaction.customId.startsWith('giveaway_join:')) {
       const giveawayId = interaction.customId.split(':')[1];
       const gw = await Giveaway.findById(giveawayId);
@@ -457,7 +487,6 @@ client.on('interactionCreate', async (interaction) => {
         product,
       });
 
-      // 1. Kanał prywatny z kodem licencji (LICENSE_CHANNEL_ID)
       if (LICENSE_CHANNEL_ID) {
         const licenseChannel = await client.channels
           .fetch(LICENSE_CHANNEL_ID)
@@ -478,7 +507,6 @@ client.on('interactionCreate', async (interaction) => {
         }
       }
 
-      // 2. Kanał publiczny dla graczy (BEZ KODU — tylko nick gracza i produkt)
       if (PURCHASED_CHANNEL_ID) {
         const purchasedChannel = await client.channels
           .fetch(PURCHASED_CHANNEL_ID)
