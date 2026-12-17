@@ -78,6 +78,26 @@ const giveawaySchema = new mongoose.Schema(
 
 const Giveaway = mongoose.model('Giveaway', giveawaySchema);
 
+// Licznik numeru testu aktywności w MongoDB
+const activityCounterSchema = new mongoose.Schema(
+  {
+    guildId: { type: String, required: true, unique: true },
+    count: { type: Number, default: 0 },
+  },
+  { versionKey: false }
+);
+
+const ActivityTestCounter = mongoose.model('ActivityTestCounter', activityCounterSchema);
+
+async function getNextActivityTestNumber(guildId) {
+  const updated = await ActivityTestCounter.findOneAndUpdate(
+    { guildId },
+    { $inc: { count: 1 } },
+    { new: true, upsert: true }
+  );
+  return updated.count;
+}
+
 function generateLicenseCode() {
   const part1 = crypto.randomBytes(2).toString('hex').toUpperCase();
   const part2 = crypto.randomBytes(2).toString('hex').toUpperCase();
@@ -278,6 +298,36 @@ const commands = [
         .setRequired(true)
     ),
   new SlashCommandBuilder()
+    .setName('testaktywnosci')
+    .setDescription('Tworzy ogłoszenie testu aktywności z reakcją')
+    .addChannelOption((option) =>
+      option
+        .setName('kanal')
+        .setDescription('Kanał, na którym pojawi się test aktywności')
+        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+        .setRequired(true)
+    )
+    .addIntegerOption((option) =>
+      option
+        .setName('min_reakcji')
+        .setDescription('Minimalna liczba reakcji')
+        .setMinValue(1)
+        .setMaxValue(100000)
+        .setRequired(true)
+    )
+    .addStringOption((option) =>
+      option
+        .setName('dopisek')
+        .setDescription('Dodatkowy dopisek na dole embeda')
+        .setRequired(false)
+    )
+    .addBooleanOption((option) =>
+      option
+        .setName('ping_everyone')
+        .setDescription('Czy oznaczyć @everyone nad wiadomością (domyślnie tak)')
+        .setRequired(false)
+    ),
+  new SlashCommandBuilder()
     .setName('giveaway')
     .setDescription('Zarządzanie giveaway')
     .addSubcommand((sub) =>
@@ -437,6 +487,50 @@ client.on('interactionCreate', async (interaction) => {
       return;
     }
 
+    if (interaction.commandName === 'testaktywnosci') {
+      await interaction.deferReply({ ephemeral: true });
+
+      const targetChannel = interaction.options.getChannel('kanal', true);
+      const minReactions = interaction.options.getInteger('min_reakcji', true);
+      const note = interaction.options.getString('dopisek')?.trim() || '';
+      const pingEveryone = interaction.options.getBoolean('ping_everyone') ?? true;
+
+      if (!targetChannel || !targetChannel.isTextBased()) {
+        await interaction.editReply({
+          content: 'Wybrany kanał musi być kanałem tekstowym.',
+        });
+        return;
+      }
+
+      const testNumber = await getNextActivityTestNumber(interaction.guildId || GUILD_ID);
+
+      let description =
+        `**Test stworzony przez:** ${interaction.user}\n` +
+        `**Minimalna liczba reakcji:** ${minReactions}`;
+
+      if (note) {
+        description += `\n**Dopisek:** ${note}`;
+      }
+
+      const activityEmbed = new EmbedBuilder()
+        .setColor(0x2b2d31)
+        .setTitle(`Test Aktywności #${testNumber}`)
+        .setDescription(description);
+
+      const sentMessage = await targetChannel.send({
+        content: pingEveryone ? '@everyone' : undefined,
+        embeds: [activityEmbed],
+        allowedMentions: pingEveryone ? { parse: ['everyone'] } : { parse: [] },
+      });
+
+      await sentMessage.react('✅').catch(() => null);
+
+      await interaction.editReply({
+        content: `Wysłano **Test Aktywności #${testNumber}** na kanał ${targetChannel}.`,
+      });
+      return;
+    }
+
     if (interaction.commandName === 'wiadomosc') {
       await interaction.deferReply({ ephemeral: true });
 
@@ -587,55 +681,3 @@ client.on('interactionCreate', async (interaction) => {
           content: `Nie znaleziono żadnych produktów przypisanych do gracza **${nickInput}**.`,
         });
         return;
-      }
-
-      const productsList = matches.map((item) => `• ${item.product}`).join('\n');
-
-      const infoEmbed = new EmbedBuilder()
-        .setColor(0x3498db)
-        .setTitle('📦 Produkty gracza')
-        .addFields(
-          { name: 'Gracz', value: matches[0].username, inline: false },
-          { name: 'Posiadane produkty', value: productsList, inline: false }
-        );
-
-      await interaction.editReply({ embeds: [infoEmbed] });
-      return;
-    }
-
-    if (interaction.commandName === 'usun') {
-      await interaction.deferReply({ ephemeral: true });
-      const code = interaction.options.getString('kod', true).trim().toUpperCase();
-      const deleted = await License.findOneAndDelete({ code });
-
-      if (!deleted) {
-        await interaction.editReply({ content: `Nie znaleziono licencji o kodzie \`${code}\`.` });
-        return;
-      }
-
-      await interaction.editReply({
-        content: `Usunięto licencję \`${deleted.code}\` przypisaną do **${deleted.username}**.`,
-      });
-    }
-  } catch (err) {
-    console.error('Błąd obsługi interakcji:', err);
-    if (interaction.deferred || interaction.replied) {
-      await interaction.editReply({ content: 'Wystąpił błąd podczas wykonywania akcji.' }).catch(() => null);
-    } else {
-      await interaction.reply({ content: 'Wystąpił błąd podczas wykonywania akcji.', ephemeral: true }).catch(() => null);
-    }
-  }
-});
-
-async function start() {
-  try {
-    await mongoose.connect(MONGODB_URI);
-    console.log('Połączono z MongoDB.');
-    await client.login(TOKEN);
-  } catch (err) {
-    console.error('Błąd uruchomienia bota:', err);
-    process.exit(1);
-  }
-}
-
-start();
