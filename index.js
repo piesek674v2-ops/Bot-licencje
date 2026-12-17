@@ -681,3 +681,55 @@ client.on('interactionCreate', async (interaction) => {
           content: `Nie znaleziono żadnych produktów przypisanych do gracza **${nickInput}**.`,
         });
         return;
+      }
+
+      const productsList = matches.map((item) => `• ${item.product}`).join('\n');
+
+      const infoEmbed = new EmbedBuilder()
+        .setColor(0x3498db)
+        .setTitle('📦 Produkty gracza')
+        .addFields(
+          { name: 'Gracz', value: matches[0].username, inline: false },
+          { name: 'Posiadane produkty', value: productsList, inline: false }
+        );
+
+      await interaction.editReply({ embeds: [infoEmbed] });
+      return;
+    }
+
+    if (interaction.commandName === 'usun') {
+      await interaction.deferReply({ ephemeral: true });
+      const code = interaction.options.getString('kod', true).trim().toUpperCase();
+      const deleted = await License.findOneAndDelete({ code });
+
+      if (!deleted) {
+        await interaction.editReply({ content: `Nie znaleziono licencji o kodzie \`${code}\`.` });
+        return;
+      }
+
+      await interaction.editReply({
+        content: `Usunięto licencję \`${deleted.code}\` przypisaną do **${deleted.username}**.`,
+      });
+    }
+  } catch (err) {
+    console.error('Błąd obsługi interakcji:', err);
+    if (interaction.deferred || interaction.replied) {
+      await interaction.editReply({ content: 'Wystąpił błąd podczas wykonywania akcji.' }).catch(() => null);
+    } else {
+      await interaction.reply({ content: 'Wystąpił błąd podczas wykonywania akcji.', ephemeral: true }).catch(() => null);
+    }
+  }
+});
+
+async function start() {
+  try {
+    await mongoose.connect(MONGODB_URI);
+    console.log('Połączono z MongoDB.');
+    await client.login(TOKEN);
+  } catch (err) {
+    console.error('Błąd uruchomienia bota:', err);
+    process.exit(1);
+  }
+}
+
+start();
